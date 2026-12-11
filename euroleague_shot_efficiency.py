@@ -16,6 +16,17 @@ DATA_DIR = os.path.join(BASE_DIR, "..", "csv_euroleague")
 IMAGES_DIR = os.path.join(BASE_DIR, "images")
 os.makedirs(IMAGES_DIR, exist_ok=True)
 
+# Every table printed below is also kept here and written to one Excel file at the end,
+# one sheet per table (a bit like tabout in Stata)
+TABLES = {}
+
+
+def keep(name, table):
+    """Store a printed table under a sheet name (max 31 characters) and return it unchanged."""
+    TABLES[name] = table
+    return table
+
+
 SEASONS = [f'E{y}' for y in range(2015, 2026)]
 ZONES = ['Paint', 'Mid-range', '3PT']
 TWO_PT_NAMED = ['LAYUPATT', 'LAYUPMD', 'DUNK']   # no numeric prefix, but always worth 2 points
@@ -78,14 +89,14 @@ print("\n=== Check 1: shots whose action_id could not be classified ===")
 n_unclear = (fg['shot_type'] == 'unclear').sum()
 print(f"Unclear shot type: {n_unclear} ({n_unclear / len(fg) * 100:.3f}%)")
 if n_unclear > 0:
-    print(fg.query("shot_type == 'unclear'")['action_id'].value_counts())
+    print(keep('unclear_action_ids', fg.query("shot_type == 'unclear'")['action_id'].value_counts()))
 
 print("\n=== Check 2: missing or placeholder coordinates ===")
 n_nan = fg[['coord_x', 'coord_y']].isna().any(axis=1).sum()
 no_coords = (fg['coord_x'] == 0) & (fg['coord_y'] == 0)  # (0, 0) is the basket itself: a placeholder
 print(f"Missing (NaN) coordinates: {n_nan}")
 print(f"Placeholder coordinates (0, 0): {no_coords.sum()} ({no_coords.mean() * 100:.3f}%)")
-print(fg.loc[no_coords, 'shot_type'].value_counts())
+print(keep('placeholder_coords', fg.loc[no_coords, 'shot_type'].value_counts()))
 
 # Shots without usable coordinates cannot be placed on the court: drop them.
 # The three-point line is 660 cm from the basket in the corners and 675 cm at the top.
@@ -118,7 +129,7 @@ zone_summary = (fg
                 .reindex(ZONES))
 
 print("\n=== League-wide: shot volume and efficiency by zone (2015-2025) ===")
-print(zone_summary)
+print(keep('zone_summary', zone_summary))
 
 # ============================================================
 # 4. TREND OVER TIME: SHOT SELECTION (ZONE SHARE BY SEASON)
@@ -132,7 +143,7 @@ season_zone_share = (fg
                      [ZONES])
 
 print("\n=== Shot selection share by season (%) ===")
-print(season_zone_share.round(1))
+print(keep('share_by_season', season_zone_share.round(1)))
 
 # ============================================================
 # 5. TREND OVER TIME: SHOOTING EFFICIENCY BY ZONE, PER SEASON
@@ -146,7 +157,7 @@ season_zone_fg = (fg
                   [ZONES])
 
 print("\n=== Shooting percentage by zone, per season ===")
-print(season_zone_fg.round(1))
+print(keep('fg_by_season', season_zone_fg.round(1)))
 
 # ============================================================
 # 6. EFFECTIVE FIELD GOAL PERCENTAGE (eFG%) BY ZONE, PER SEASON
@@ -158,14 +169,14 @@ print(season_zone_fg.round(1))
 season_zone_efg = season_zone_fg.assign(**{'3PT': lambda d: d['3PT'] * 1.5})
 
 print("\n=== Effective FG% (eFG%) by zone, per season ===")
-print(season_zone_efg.round(1))
+print(keep('efg_by_season', season_zone_efg.round(1)))
 
 print("\n=== League-wide average, FG% vs eFG%, by zone (2015-2025) ===")
 avg_fg_vs_efg = pd.DataFrame({
     'FG%': season_zone_fg.mean().round(1),
     'eFG%': season_zone_efg.mean().round(1)
 })
-print(avg_fg_vs_efg)
+print(keep('fg_vs_efg', avg_fg_vs_efg))
 
 # Pooled rates (all attempts together), for comparison with the mean of seasons
 pooled = (fg
@@ -174,7 +185,7 @@ pooled = (fg
           .reindex(ZONES)
           .mul(100))
 print("\n=== Pooled FG% by zone (all attempts together) ===")
-print(pooled.round(1))
+print(keep('pooled_fg', pooled.round(1)))
 
 # ============================================================
 # 7. PLOT 1: 3PT SHARE TREND, WITH LINEAR TREND LINE
@@ -243,3 +254,12 @@ mid_range_slope = plot_trend_with_line(
 )
 
 print(f"Mid-range share trend: {mid_range_slope:+.2f} percentage points per season")
+
+# ============================================================
+# EXPORT: ALL PRINTED TABLES TO EXCEL, ONE SHEET PER TABLE
+# ============================================================
+
+with pd.ExcelWriter(os.path.join(BASE_DIR, "shot_efficiency_tables.xlsx")) as xl:
+    for name, table in TABLES.items():
+        table.to_excel(xl, sheet_name=name)
+print(f"\nTables saved to shot_efficiency_tables.xlsx ({len(TABLES)} sheets)")
